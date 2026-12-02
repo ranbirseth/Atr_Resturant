@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -13,6 +13,7 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 
 import StateView from '../../components/menu/StateView';
+import SearchBar from '../../components/orders/SearchBar';
 import AddItemModal from './AddItemModal';
 import { createIngredient, deleteIngredient, getIngredients, getUnits } from '../../api/inventoryService';
 import { formatQty, getErrorMessage } from '../../utils/inventoryUtils';
@@ -39,6 +40,7 @@ function InventoryImage({ uri }) {
 export default function InventoryScreen() {
   const { width } = useWindowDimensions();
   const [items, setItems] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [units, setUnits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -76,6 +78,25 @@ export default function InventoryScreen() {
   );
 
   const columns = width >= 1000 ? 3 : width >= 680 ? 2 : 1;
+  const filteredItems = useMemo(
+    function () {
+      const source = Array.isArray(items) ? items : [];
+      const query = searchQuery.trim().toLowerCase();
+      if (!query) {
+        return source;
+      }
+      return source.filter(function (item) {
+        const category =
+          item.category && typeof item.category === 'object'
+            ? item.category.name || item.category.id
+            : item.category;
+        return [item.name, category, item._id, item.id].some(function (value) {
+          return String(value || '').toLowerCase().includes(query);
+        });
+      });
+    },
+    [items, searchQuery],
+  );
 
   function openCreate() {
     setServerError(null);
@@ -168,7 +189,7 @@ export default function InventoryScreen() {
     <View style={styles.container}>
       <FlatList
         key={columns}
-        data={Array.isArray(items) ? items : []}
+        data={filteredItems}
         keyExtractor={(item) => String(item._id)}
         numColumns={columns}
         renderItem={renderCard}
@@ -176,11 +197,32 @@ export default function InventoryScreen() {
         contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} />}
         ListHeaderComponent={
-          <Pressable style={styles.addButton} onPress={openCreate}>
-            <Text style={styles.addButtonText}>+ Add Inventory</Text>
-          </Pressable>
+          <View>
+            <View style={styles.searchWrap}>
+              <SearchBar
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search inventory by name, category or ID"
+              />
+            </View>
+            <Pressable style={styles.addButton} onPress={openCreate}>
+              <Text style={styles.addButtonText}>+ Add Inventory</Text>
+            </Pressable>
+          </View>
         }
-        ListEmptyComponent={<StateView mode="empty" message="No items yet. Tap Add Inventory to record a purchase." />}
+        ListEmptyComponent={
+          searchQuery.trim() ? (
+            <StateView
+              mode="empty"
+              message={`No items found matching "${searchQuery.trim()}".`}
+            />
+          ) : (
+            <StateView
+              mode="empty"
+              message="No items yet. Tap Add Inventory to record a purchase."
+            />
+          )
+        }
       />
 
       {modalVisible ? (
@@ -199,6 +241,7 @@ export default function InventoryScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   listContent: { padding: SPACING.lg, paddingBottom: SPACING.xl * 2 },
+  searchWrap: { marginBottom: SPACING.md },
   columns: { gap: SPACING.lg },
   addButton: {
     backgroundColor: COLORS.accent,

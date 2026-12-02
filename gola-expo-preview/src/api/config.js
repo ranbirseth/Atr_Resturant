@@ -1,5 +1,7 @@
 const PRESETS = {
   production: 'https://atr-resturant.onrender.com/api',
+  // Update this address if the development machine moves to another network.
+  local: 'http://192.168.31.222:5000/api',
 };
 
 let currentBaseUrl = PRESETS.production;

@@ -1,4 +1,4 @@
-import React, {useCallback, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -13,6 +13,7 @@ import {useFocusEffect} from '@react-navigation/native';
 import {getBills} from '../../api/billService';
 import {getLowStockAlerts, getOrders} from '../../api/dashboardService';
 import {getIngredients, getMovements} from '../../api/inventoryService';
+import {getStockExpenseSummary} from '../../api/stockExpenseService';
 import {
   buildTodayTrend,
   computeTodayPopularItems,
@@ -30,6 +31,9 @@ import StaffCart from '../../components/dashboard/StaffCart';
 import OrdersTrend from '../../components/dashboard/OrdersTrend';
 import PopularItems from '../../components/dashboard/PopularItems';
 import LowStockAlerts from '../../components/dashboard/LowStockAlerts';
+import AddExpenseModal from '../../components/dashboard/AddExpenseModal';
+import ExpenseCalendarModal from '../../components/dashboard/ExpenseCalendarModal';
+import StockExpenseCard from '../../components/dashboard/StockExpenseCard';
 import {COLORS, RADIUS, SPACING} from '../../theme';
 
 const H_PADDING = SPACING.lg;
@@ -52,6 +56,16 @@ export default function DashboardScreen() {
   const [inventoryCostError, setInventoryCostError] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [viewedAt, setViewedAt] = useState(null);
+  const [selectedExpenseDate, setSelectedExpenseDate] = useState(() =>
+    istDateKey(new Date()),
+  );
+  const selectedExpenseDateRef = useRef(selectedExpenseDate);
+  const stockExpenseRequestRef = useRef(0);
+  const [dailyStockExpense, setDailyStockExpense] = useState(0);
+  const [stockExpenseError, setStockExpenseError] = useState(null);
+  const [stockExpenseToast, setStockExpenseToast] = useState(null);
+  const [isExpenseModalVisible, setIsExpenseModalVisible] = useState(false);
+  const [isCalendarVisible, setIsCalendarVisible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -66,9 +80,12 @@ export default function DashboardScreen() {
     let succeeded = false;
     try {
       const now = new Date();
+      const expenseDate = selectedExpenseDateRef.current;
+      const expenseRequestId = ++stockExpenseRequestRef.current;
       const {start, end} = istDayBounds(now);
       const billsFrom = istDateKey(new Date(start.getTime() - 29 * 24 * 60 * 60 * 1000));
-      const [ordersData, alertsData, posBillsData, inventoryCostResult] = await Promise.all([
+      const [ordersData, alertsData, posBillsData, inventoryCostResult, stockExpenseResult] =
+        await Promise.all([
         getOrders(),
         getLowStockAlerts().catch(function () {
           return [];
@@ -102,6 +119,11 @@ export default function DashboardScreen() {
               error: inventoryError || new Error('Unable to load inventory usage.'),
             };
           }),
+        getStockExpenseSummary(expenseDate).catch(function (expenseError) {
+          return {
+            error: expenseError || new Error('Unable to load stock expenses.'),
+          };
+        }),
       ]);
       setOrders(ordersData);
       setAlerts(alertsData);
@@ -118,6 +140,17 @@ export default function DashboardScreen() {
             ? 'Estimate · latest 500 movements only'
             : null,
         );
+      }
+      if (expenseRequestId === stockExpenseRequestRef.current) {
+        if (stockExpenseResult.error) {
+          setStockExpenseError(
+            (stockExpenseResult.error && stockExpenseResult.error.message) ||
+              'Unable to load stock expenses.',
+          );
+        } else {
+          setDailyStockExpense(stockExpenseResult.totalAmount);
+          setStockExpenseError(null);
+        }
       }
       setViewedAt(now);
       succeeded = true;
@@ -139,6 +172,56 @@ export default function DashboardScreen() {
   );
 
   const onRefresh = useCallback(() => load(true), [load]);
+
+  const refreshStockExpense = useCallback(async function refreshStockExpense(date) {
+    const requestId = ++stockExpenseRequestRef.current;
+    try {
+      const summary = await getStockExpenseSummary(date);
+      if (requestId === stockExpenseRequestRef.current) {
+        setDailyStockExpense(summary.totalAmount);
+        setStockExpenseError(null);
+      }
+    } catch (expenseError) {
+      if (requestId === stockExpenseRequestRef.current) {
+        setStockExpenseError(
+          (expenseError && expenseError.message) || 'Unable to load stock expenses.',
+        );
+      }
+    }
+  }, []);
+
+  const onExpenseDateSelect = useCallback(
+    function onExpenseDateSelect(date) {
+      selectedExpenseDateRef.current = date;
+      setSelectedExpenseDate(date);
+      setIsCalendarVisible(false);
+      refreshStockExpense(date);
+    },
+    [refreshStockExpense],
+  );
+
+  const onExpenseSaved = useCallback(
+    function onExpenseSaved() {
+      refreshStockExpense(selectedExpenseDate);
+      setStockExpenseToast('Stock expense saved.');
+    },
+    [refreshStockExpense, selectedExpenseDate],
+  );
+
+  useEffect(
+    function clearStockExpenseToast() {
+      if (!stockExpenseToast) {
+        return undefined;
+      }
+      const timer = setTimeout(function () {
+        setStockExpenseToast(null);
+      }, 3000);
+      return function cleanup() {
+        clearTimeout(timer);
+      };
+    },
+    [stockExpenseToast],
+  );
 
   const hasData = Array.isArray(orders);
   const safeOrders = useMemo(
@@ -212,13 +295,19 @@ export default function DashboardScreen() {
             ? 'Set ingredient purchase prices to see accurate cost.'
             : 'Estimate · logged usage × unit cost',
     },
+    {
+      key: 'stock-expense',
+      value: formatCurrency(dailyStockExpense),
+      hint: stockExpenseError || `Tap to view calendar · ${selectedExpenseDate}`,
+    },
   ];
 
   const initialLoading = loading && !hasData;
   const showFullError = !!error && !hasData;
 
   return (
-    <ScrollView
+    <View style={styles.root}>
+      <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
       refreshControl={
@@ -243,7 +332,7 @@ export default function DashboardScreen() {
       {initialLoading ? (
         <View>
           <View style={styles.statsGrid}>
-            {[0, 1, 2, 3, 4].map(function (i) {
+            {[0, 1, 2, 3, 4, 5].map(function (i) {
               return (
                 <SkeletonBlock
                   key={i}
@@ -277,6 +366,18 @@ export default function DashboardScreen() {
         <>
           <View style={styles.statsGrid}>
             {statCards.map(function (card) {
+              if (card.key === 'stock-expense') {
+                return (
+                  <StockExpenseCard
+                    key={card.key}
+                    width={cardWidth}
+                    value={card.value}
+                    hint={card.hint}
+                    onPress={() => setIsCalendarVisible(true)}
+                    onAddPress={() => setIsExpenseModalVisible(true)}
+                  />
+                );
+              }
               return (
                 <StatCard
                   key={card.key}
@@ -318,13 +419,34 @@ export default function DashboardScreen() {
               No orders today yet. Pull down to refresh once orders come in.
             </Text>
           ) : null}
+          <AddExpenseModal
+            visible={isExpenseModalVisible}
+            date={selectedExpenseDate}
+            onClose={() => setIsExpenseModalVisible(false)}
+            onSaved={onExpenseSaved}
+          />
+          <ExpenseCalendarModal
+            visible={isCalendarVisible}
+            selectedDate={selectedExpenseDate}
+            onClose={() => setIsCalendarVisible(false)}
+            onDateSelect={onExpenseDateSelect}
+          />
         </>
       )}
-    </ScrollView>
+      </ScrollView>
+      {stockExpenseToast ? (
+        <View accessibilityLiveRegion="polite" style={styles.successToast}>
+          <Text style={styles.successToastText}>{stockExpenseToast}</Text>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   screen: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -422,5 +544,20 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.muted,
     textAlign: 'center',
+  },
+  successToast: {
+    position: 'absolute',
+    bottom: SPACING.xl,
+    alignSelf: 'center',
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    backgroundColor: COLORS.text,
+    borderRadius: RADIUS.sm,
+    elevation: 4,
+  },
+  successToastText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

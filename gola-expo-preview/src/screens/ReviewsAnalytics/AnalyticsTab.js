@@ -28,9 +28,6 @@ import {
   computeBillAnalytics,
 } from '../../utils/billAnalyticsUtils';
 import {
-  summarizeMovements,
-  itemsAddedInRange,
-  buildItemActivity,
   buildUsageRanking,
 } from '../../utils/inventoryAnalyticsUtils';
 import { getErrorMessage } from '../../utils/menuUtils';
@@ -41,8 +38,7 @@ const CARD_GAP = SPACING.md;
 const TWO_COLUMN_MIN_WIDTH = 600;
 const MOVEMENTS_LIMIT = 500;
 
-// Quantities are shown per item (in the item's own unit), so truncation to two
-// decimals is unit-safe; totals never mix units on screen.
+// Quantities are shown per item in its own unit, so totals never mix units.
 function quantityText(value) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) {
     return '\u2014';
@@ -160,11 +156,7 @@ export default function AnalyticsTab() {
       const from = rangeStartMs(range, now);
       const to = rangeEndMs(range, now);
       return {
-        summary: summarizeMovements(safeMovements, from, to),
-        itemsAdded: itemsAddedInRange(safeIngredients, from, to),
-        itemActivity: buildItemActivity(safeMovements, safeIngredients, from, to),
         usage: buildUsageRanking(safeMovements, safeIngredients, from, to),
-        capped: safeMovements.length >= MOVEMENTS_LIMIT,
       };
     },
     [safeMovements, safeIngredients, range],
@@ -367,112 +359,6 @@ export default function AnalyticsTab() {
               tracking existed are counted as SESSION / CUSTOMER. AOV divides recognized bill
               revenue by recognized bill count, never by a raw order count.
             </Text>
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Inventory Activity</Text>
-            <Text style={styles.cardSubtitle}>
-              {rangeLabel} · stock movement ledger (COMMITTED only, RESERVED excluded)
-              {inventory.capped ? ' · capped at the most recent ' + MOVEMENTS_LIMIT : ''}
-            </Text>
-
-            {movements === null || ingredients === null ? (
-              <Text style={styles.empty}>
-                Inventory data is unavailable right now. Pull to refresh to retry.
-              </Text>
-            ) : (
-              <View>
-                {inventory.summary.movementCount === 0 ? (
-                  <Text style={styles.empty}>No stock activity in this range.</Text>
-                ) : (
-                  <>
-                    <View style={styles.breakdownRow}>
-                      <View style={styles.breakdownLeft}>
-                        <Text style={styles.breakdownLabel}>Stock Added</Text>
-                        <Text style={styles.breakdownSub}>
-                          {formatNumber(inventory.summary.openingEvents)} event
-                          {inventory.summary.openingEvents === 1 ? '' : 's'}
-                        </Text>
-                      </View>
-                      <Text style={styles.breakdownValue}>
-                        {quantityText(inventory.summary.openingQty)}
-                      </Text>
-                    </View>
-                    <View style={styles.breakdownRow}>
-                      <View style={styles.breakdownLeft}>
-                        <Text style={styles.breakdownLabel}>Restock Events</Text>
-                        <Text style={styles.breakdownSub}>
-                          {formatNumber(inventory.summary.restockEvents)} event
-                          {inventory.summary.restockEvents === 1 ? '' : 's'}
-                        </Text>
-                      </View>
-                      <Text style={styles.breakdownValue}>
-                        {quantityText(inventory.summary.restockedQty)}
-                      </Text>
-                    </View>
-                    <View style={styles.breakdownRow}>
-                      <View style={styles.breakdownLeft}>
-                        <Text style={styles.breakdownLabel}>Consumption Events</Text>
-                        <Text style={styles.breakdownSub}>
-                          {formatNumber(inventory.summary.consumptionEvents)} event
-                          {inventory.summary.consumptionEvents === 1 ? '' : 's'}
-                        </Text>
-                      </View>
-                      <Text style={styles.breakdownValue}>
-                        {quantityText(inventory.summary.consumedQty)}
-                      </Text>
-                    </View>
-                  </>
-                )}
-
-                <Text style={styles.groupTitle}>Restocked &amp; consumed by item (period)</Text>
-                {inventory.itemActivity.length === 0 ? (
-                  <Text style={styles.empty}>No committed stock movements in this range.</Text>
-                ) : (
-                  inventory.itemActivity.map(function (row) {
-                    return (
-                      <View key={row.ingredientId} style={styles.suggestRow}>
-                        <View style={styles.suggestLeft}>
-                          <Text style={styles.suggestName}>{row.name}</Text>
-                          <Text style={styles.suggestSub}>
-                            stock {quantityText(row.currentQty)} {row.unit}
-                          </Text>
-                        </View>
-                        <View style={styles.suggestFlow}>
-                          <Text style={styles.suggestAmount}>R {quantityText(row.restockedQty)}</Text>
-                          <Text style={styles.suggestAmount}>C {quantityText(row.consumedQty)}</Text>
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-
-                <Text style={styles.groupTitle}>Items added this period</Text>
-                {inventory.itemsAdded.length === 0 ? (
-                  <Text style={styles.empty}>No new inventory items recorded in this range.</Text>
-                ) : (
-                  inventory.itemsAdded.map(function (item) {
-                    return (
-                      <View key={item._id || item.name} style={styles.suggestRow}>
-                        <View style={styles.suggestLeft}>
-                          <Text style={styles.suggestName}>{item.name}</Text>
-                          <Text style={styles.suggestSub}>{item.unit}</Text>
-                        </View>
-                        <Text style={styles.suggestFlow}>
-                          {quantityText(item.currentQty)} {item.unit}
-                        </Text>
-                      </View>
-                    );
-                  })
-                )}
-
-                <Text style={styles.ruleNote}>
-                  Quantities are shown per item in the item&apos;s own unit and are never summed
-                  across different units. RESERVED (uncommitted) movements never count. Current
-                  stock is separate from period movement totals - it is not treated as consumption.
-                </Text>
-              </View>
-            )}
           </View>
 
           <View style={styles.card}>

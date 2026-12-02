@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -11,6 +11,7 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 
 import StateView from '../../components/menu/StateView';
+import SearchBar from '../../components/orders/SearchBar';
 import MovementModal from './MovementModal';
 import { getStock, recordMovement } from '../../api/inventoryService';
 import { computeConsumedQuantity, formatPercent, formatQty, getErrorMessage } from '../../utils/inventoryUtils';
@@ -21,6 +22,7 @@ import { COLORS, RADIUS, SPACING } from '../../theme';
 export default function StockScreen() {
   const { width } = useWindowDimensions();
   const [rows, setRows] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -55,6 +57,25 @@ export default function StockScreen() {
   );
 
   const columns = width >= 1050 ? 3 : width >= 720 ? 2 : 1;
+  const filteredRows = useMemo(
+    function () {
+      const source = Array.isArray(rows) ? rows : [];
+      const query = searchQuery.trim().toLowerCase();
+      if (!query) {
+        return source;
+      }
+      return source.filter(function (item) {
+        const category =
+          item.category && typeof item.category === 'object'
+            ? item.category.name || item.category.id
+            : item.category;
+        return [item.name, category, item._id, item.id].some(function (value) {
+          return String(value || '').toLowerCase().includes(query);
+        });
+      });
+    },
+    [rows, searchQuery],
+  );
 
   function openMovement(mode, item) {
     setServerError(null);
@@ -133,14 +154,32 @@ export default function StockScreen() {
     <View style={styles.container}>
       <FlatList
         key={columns}
-        data={Array.isArray(rows) ? rows : []}
+        data={filteredRows}
         keyExtractor={(item) => String(item._id)}
         numColumns={columns}
         renderItem={renderCard}
         columnWrapperStyle={columns > 1 ? styles.columns : undefined}
         contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} />}
-        ListEmptyComponent={<StateView mode="empty" message="No stock yet. Add inventory first." />}
+        ListHeaderComponent={
+          <View style={styles.searchWrap}>
+            <SearchBar
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search stock by name, category or ID"
+            />
+          </View>
+        }
+        ListEmptyComponent={
+          searchQuery.trim() ? (
+            <StateView
+              mode="empty"
+              message={`No items found matching "${searchQuery.trim()}".`}
+            />
+          ) : (
+            <StateView mode="empty" message="No stock yet. Add inventory first." />
+          )
+        }
       />
 
       {movementModal ? (
@@ -160,6 +199,7 @@ export default function StockScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   listContent: { padding: SPACING.lg, paddingBottom: SPACING.xl * 2 },
+  searchWrap: { marginBottom: SPACING.md },
   columns: { gap: SPACING.lg },
   card: {
     flex: 1,

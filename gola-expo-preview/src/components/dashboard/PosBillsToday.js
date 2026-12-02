@@ -35,6 +35,7 @@ function SummaryCell({ label, value, accent, hint }) {
 
 export default function PosBillsToday({ bills, now }) {
   const [filter, setFilter] = useState('ALL');
+  const [isExpanded, setIsExpanded] = useState(false);
   const todayBills = useMemo(() => selectTodayBills(bills, now), [bills, now]);
   const summary = useMemo(() => computeTodayBillSummary(todayBills, now), [todayBills, now]);
 
@@ -49,6 +50,7 @@ export default function PosBillsToday({ bills, now }) {
     },
     [todayBills, filter],
   );
+  const visibleBills = isExpanded ? filteredBills : filteredBills.slice(0, 1);
 
   function countFor(key) {
     if (key === 'ALL') {
@@ -109,7 +111,7 @@ export default function PosBillsToday({ bills, now }) {
       {filteredBills.length === 0 ? (
         <Text style={styles.empty}>No bills match this filter yet.</Text>
       ) : (
-        filteredBills.map(function (bill) {
+        visibleBills.map(function (bill) {
           const status = billStatusStyle(bill.status);
           const payment = paymentStatusStyle(derivePaymentStatus(bill), bill);
           const lines = Array.isArray(bill.lines) ? bill.lines : [];
@@ -165,6 +167,17 @@ export default function PosBillsToday({ bills, now }) {
           );
         })
       )}
+      {filteredBills.length > 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: isExpanded }}
+          onPress={() => setIsExpanded(!isExpanded)}
+          style={styles.expandButton}>
+          <Text style={styles.expandButtonText}>
+            {isExpanded ? 'Show Less' : `View All (${filteredBills.length})`}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -332,5 +345,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: COLORS.muted,
+  },
+  expandButton: {
+    alignItems: 'center',
+    marginTop: SPACING.md,
+    paddingTop: SPACING.md,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  expandButtonText: {
+    color: COLORS.accent,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

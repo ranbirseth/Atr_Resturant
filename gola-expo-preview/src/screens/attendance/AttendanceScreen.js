@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,15 +23,23 @@ import {
 } from '../../api/attendanceApi';
 import AddStaffModal from './AddStaffModal';
 import StaffHistoryScreen from './StaffHistoryScreen';
+import StaffSalaryDetailScreen from '../Salary/StaffSalaryDetailScreen';
 import FormModal from '../../components/FormModal';
 import {FEATURES} from '../../config/featureFlags';
 import {COLORS, RADIUS, SPACING} from '../../theme';
+import {useSalary} from '../../features/salary/SalaryContext';
+import {
+  calcStaffSummary,
+  formatINR,
+  parseLateMinutes,
+} from '../../features/salary/salaryCalculator';
 
 const STATUS_OPTIONS = [
   {key: 'present', label: 'P', name: 'Present', color: COLORS.revenue},
-  {key: 'absent', label: 'A', name: 'Absent', color: COLORS.danger},
   {key: 'half-day', label: 'H', name: 'Half-day', color: COLORS.pending},
-  {key: 'leave', label: 'L', name: 'Leave', color: COLORS.muted},
+  {key: 'absent', label: 'A', name: 'Absent', color: COLORS.danger},
+  {key: 'late', label: 'LT', name: 'Late', color: COLORS.orders},
+  {key: 'leave', label: 'LV', name: 'Leave', color: COLORS.muted},
 ];
 
 function todayDateKey() {
@@ -46,9 +54,42 @@ function staffIdOf(staff) {
   return String(staff && (staff._id || staff.id));
 }
 
-function AttendanceRow({item, selectedStatus, onStatusSelect, onViewHistory}) {
+function statusDraftFor(items) {
+  return items.reduce((statuses, item) => {
+    const id = staffIdOf(item.staff);
+    if (item.attendance && item.attendance.status) {
+      statuses[id] = item.attendance.status;
+    }
+    return statuses;
+  }, {});
+}
+
+function lateDraftFor(items) {
+  return items.reduce((lateMinutes, item) => {
+    const id = staffIdOf(item.staff);
+    if (item.attendance && item.attendance.status === 'late' &&
+      item.attendance.lateMinutes !== undefined) {
+      lateMinutes[id] = item.attendance.lateMinutes;
+    }
+    return lateMinutes;
+  }, {});
+}
+
+function AttendanceRow({
+  item,
+  selectedStatus,
+  lateMinutes,
+  salarySummary,
+  onStatusSelect,
+  onLateMinutesEdit,
+  onViewHistory,
+  onViewSalary,
+}) {
   const {staff} = item;
   const initial = (staff.name || '?').trim().charAt(0).toUpperCase() || '?';
+  const dueText = salarySummary.due < 0
+    ? `Advance ${formatINR(Math.abs(salarySummary.due))}`
+    : `Due ${formatINR(salarySummary.due)}`;
 
   return (
     <View style={styles.staffCard}>
@@ -77,6 +118,24 @@ function AttendanceRow({item, selectedStatus, onStatusSelect, onViewHistory}) {
           style={styles.historyChevron}
         />
       </Pressable>
+      <View style={styles.salaryDetails}>
+        <Text
+          style={[
+            styles.salarySummaryText,
+            {color: salarySummary.due > 0 ? COLORS.pending : COLORS.revenue},
+          ]}
+          numberOfLines={1}>
+          {formatINR(staff.perDaySalary)}/day · {dueText}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`View salary details for ${staff.name}`}
+          onPress={() => onViewSalary(staff)}
+          style={styles.salaryButton}>
+          <Ionicons name="wallet-outline" size={15} color={COLORS.accent} />
+          <Text style={styles.salaryButtonText}>Salary</Text>
+        </Pressable>
+      </View>
       <View style={styles.statusRow}>
         {STATUS_OPTIONS.map((option) => {
           const active = selectedStatus === option.key;
@@ -86,7 +145,12 @@ function AttendanceRow({item, selectedStatus, onStatusSelect, onViewHistory}) {
               accessibilityRole="button"
               accessibilityLabel={`${option.name} for ${staff.name}`}
               accessibilityState={{selected: active}}
-              onPress={() => onStatusSelect(staffIdOf(staff), option.key)}
+              onPress={() => {
+                if (option.key === 'late') {
+                  onLateMinutesEdit(staffIdOf(staff));
+                }
+                onStatusSelect(staffIdOf(staff), option.key);
+              }}
               style={[
                 styles.statusButton,
                 {borderColor: option.color},
@@ -99,20 +163,42 @@ function AttendanceRow({item, selectedStatus, onStatusSelect, onViewHistory}) {
           );
         })}
       </View>
+      {selectedStatus === 'late' ? (
+        <Text style={styles.lateHint}>
+          {lateMinutes === undefined
+            ? 'Late minutes not set · treated as ≤30 min'
+            : `Late by ${lateMinutes} min`}
+          {'  ·  Tap LT to edit'}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 export default function AttendanceScreen() {
+  const {
+    staff: salaryStaff,
+    attendanceRecords: salaryAttendanceRecords,
+    salaryPayments,
+    fromDate: salaryFromDate,
+    toDate: salaryToDate,
+    upsertStaff,
+    refreshStaff,
+    refreshAttendanceRange,
+  } = useSalary();
   const [selectedDate, setSelectedDate] = useState(todayDateKey);
   const [items, setItems] = useState([]);
   const [draft, setDraft] = useState({});
+  const [lateMinutesDraft, setLateMinutesDraft] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [addStaffVisible, setAddStaffVisible] = useState(false);
   const [historyStaff, setHistoryStaff] = useState(null);
+  const [salaryDetailStaff, setSalaryDetailStaff] = useState(null);
+  const [lateEditStaffId, setLateEditStaffId] = useState(null);
+  const [lateMinutesInput, setLateMinutesInput] = useState('');
   const [adminCodeVisible, setAdminCodeVisible] = useState(
     FEATURES.ATTENDANCE_REQUIRE_ADMIN_SECRET === true,
   );
@@ -122,6 +208,10 @@ export default function AttendanceScreen() {
     FEATURES.ATTENDANCE_REQUIRE_ADMIN_SECRET !== true,
   );
   const [loadError, setLoadError] = useState('');
+  const salaryStaffList = useMemo(
+    () => salaryStaff.filter((person) => person.isActive !== false),
+    [salaryStaff],
+  );
 
   useEffect(() => {
     // TEMP-LOCAL-TEST: skip the admin-code flow while local attendance auth is disabled.
@@ -163,16 +253,36 @@ export default function AttendanceScreen() {
           throw new Error('The attendance response was not in the expected format.');
         }
         if (active) {
-          setItems(result.items);
-          setDraft(
-            result.items.reduce((statuses, item) => {
-              const id = staffIdOf(item.staff);
-              if (item.attendance && item.attendance.status) {
-                statuses[id] = item.attendance.status;
-              }
-              return statuses;
-            }, {}),
-          );
+          const enrichedItems = result.items.map((item) => {
+            const id = staffIdOf(item.staff);
+            const storedStaff = salaryStaff.find(
+              (person) => staffIdOf(person) === id,
+            );
+            const member = {
+              ...item.staff,
+              perDaySalary: Number(item.staff.perDaySalary) || 0,
+              isMockData: false,
+              salaryIsDemoFallback: false,
+            };
+            if (
+              !storedStaff ||
+              storedStaff.perDaySalary !== member.perDaySalary ||
+              storedStaff.name !== member.name ||
+              storedStaff.phone !== member.phone ||
+              storedStaff.workType !== member.workType
+            ) {
+              upsertStaff(member);
+            }
+            return {
+              ...item,
+              staff: member,
+              attendance: item.attendance || null,
+            };
+          });
+          setItems(enrichedItems);
+          setDraft(statusDraftFor(enrichedItems));
+          setLateMinutesDraft(lateDraftFor(enrichedItems));
+          setLoadError('');
         }
       })
       .catch(async (error) => {
@@ -209,11 +319,52 @@ export default function AttendanceScreen() {
     return () => {
       active = false;
     };
-  }, [authorized, refreshKey, selectedDate]);
+  }, [
+    authorized,
+    refreshKey,
+    selectedDate,
+    salaryStaff,
+    upsertStaff,
+  ]);
 
   const handleStatusSelect = useCallback((id, status) => {
     setDraft((current) => ({...current, [id]: status}));
+    if (status !== 'late') {
+      setLateMinutesDraft((current) => {
+        const next = {...current};
+        delete next[id];
+        return next;
+      });
+    }
   }, []);
+
+  function editLateMinutes(id) {
+    setLateMinutesInput(
+      lateMinutesDraft[id] === undefined ? '' : String(lateMinutesDraft[id]),
+    );
+    setLateEditStaffId(id);
+  }
+
+  function saveLateMinutes() {
+    const trimmed = lateMinutesInput.trim();
+    const parsed = trimmed ? parseLateMinutes(trimmed) : undefined;
+    if (trimmed && (!Number.isInteger(parsed) || parsed < 0)) {
+      Alert.alert('Invalid late minutes', 'Enter a whole number of minutes, or leave it blank.');
+      return;
+    }
+    if (lateEditStaffId) {
+      setLateMinutesDraft((current) => {
+        const next = {...current};
+        if (parsed === undefined) {
+          delete next[lateEditStaffId];
+        } else {
+          next[lateEditStaffId] = parsed;
+        }
+        return next;
+      });
+    }
+    setLateEditStaffId(null);
+  }
 
   async function submitAdminCode() {
     if (FEATURES.ATTENDANCE_REQUIRE_ADMIN_SECRET !== true) {
@@ -249,6 +400,7 @@ export default function AttendanceScreen() {
         result.push({
           staffId: id,
           status: draft[id],
+          lateMinutes: lateMinutesDraft[id],
           note: (item.attendance && item.attendance.note) || '',
         });
       }
@@ -262,11 +414,27 @@ export default function AttendanceScreen() {
 
     setSaving(true);
     try {
-      await saveBulk(selectedDate, entries);
-      Alert.alert('Attendance saved', `Attendance for ${selectedDate} has been saved.`);
+      await saveBulk(
+        selectedDate,
+        entries.map((entry) => ({
+          staffId: entry.staffId,
+          status: entry.status,
+          lateMinutes: entry.status === 'late' ? entry.lateMinutes || 0 : 0,
+          lateTime: '',
+          note: entry.note,
+        })),
+      );
+      const salaryRefreshed = await refreshAttendanceRange();
+      Alert.alert(
+        'Attendance saved',
+        salaryRefreshed
+          ? `Attendance for ${selectedDate} has been saved.`
+          : `Attendance for ${selectedDate} was saved, but salary totals could not be refreshed. Pull to retry.`,
+      );
       setLoading(true);
       setLoadError('');
       setRefreshKey((key) => key + 1);
+      refreshAttendanceRange();
     } catch (error) {
       if (
         error &&
@@ -295,7 +463,15 @@ export default function AttendanceScreen() {
 
   async function handleCreateStaff(payload) {
     try {
-      await createStaff(payload);
+      const created = await createStaff(payload);
+      upsertStaff({
+        ...created,
+        ...payload,
+        isActive: created.isActive !== false,
+        isMockData: false,
+        salaryIsDemoFallback: false,
+      });
+      await refreshStaff();
       setLoading(true);
       setLoadError('');
       setRefreshKey((key) => key + 1);
@@ -332,7 +508,65 @@ export default function AttendanceScreen() {
     setRefreshKey((key) => key + 1);
   }
 
+  const salaryRecordsForDisplay = useMemo(() => {
+    const currentStaffIds = new Set(items.map((item) => staffIdOf(item.staff)));
+    const otherDateRecords = salaryAttendanceRecords.filter(
+      (record) =>
+        record.date !== selectedDate ||
+        !currentStaffIds.has(String(record.staffId || record.staff)),
+    );
+    const selectedDateRecords = items.reduce((records, item) => {
+      const id = staffIdOf(item.staff);
+      const status = draft[id] || (item.attendance && item.attendance.status);
+      if (status) {
+        records.push({
+          staffId: id,
+          date: selectedDate,
+          status,
+          lateMinutes: status === 'late'
+            ? lateMinutesDraft[id] ?? (item.attendance && item.attendance.lateMinutes)
+            : undefined,
+          note: (item.attendance && item.attendance.note) || '',
+        });
+      }
+      return records;
+    }, []);
+    return [...otherDateRecords, ...selectedDateRecords];
+  }, [
+    salaryAttendanceRecords,
+    items,
+    selectedDate,
+    draft,
+    lateMinutesDraft,
+  ]);
+  const salarySummaryByStaff = useMemo(
+    () =>
+      new Map(items.map((item) => [
+        staffIdOf(item.staff),
+        calcStaffSummary(
+          item.staff,
+          salaryRecordsForDisplay,
+          salaryPayments,
+          salaryFromDate,
+          salaryToDate,
+        ),
+      ])),
+    [items, salaryRecordsForDisplay, salaryPayments, salaryFromDate, salaryToDate],
+  );
+
+  const lateEditStaff = items.find(
+    (item) => staffIdOf(item.staff) === lateEditStaffId,
+  );
   const today = todayDateKey();
+
+  function openSalaryDetails(staff) {
+    setSalaryDetailStaff(staff);
+  }
+
+  function openSalaryDetailsFromHistory(staff) {
+    setHistoryStaff(null);
+    setSalaryDetailStaff(staff);
+  }
 
   return (
     <View style={styles.screen}>
@@ -390,8 +624,12 @@ export default function AttendanceScreen() {
             <AttendanceRow
               item={item}
               selectedStatus={draft[staffIdOf(item.staff)]}
+              lateMinutes={lateMinutesDraft[staffIdOf(item.staff)]}
+              salarySummary={salarySummaryByStaff.get(staffIdOf(item.staff))}
               onStatusSelect={handleStatusSelect}
+              onLateMinutesEdit={editLateMinutes}
               onViewHistory={setHistoryStaff}
+              onViewSalary={openSalaryDetails}
             />
           )}
           contentContainerStyle={styles.listContent}
@@ -471,7 +709,41 @@ export default function AttendanceScreen() {
         visible={Boolean(historyStaff)}
         staff={historyStaff}
         onClose={() => setHistoryStaff(null)}
+        onViewSalary={openSalaryDetailsFromHistory}
       />
+
+      <StaffSalaryDetailScreen
+        visible={Boolean(salaryDetailStaff)}
+        staff={salaryDetailStaff}
+        staffList={salaryStaffList}
+        onClose={() => setSalaryDetailStaff(null)}
+      />
+
+      <FormModal
+        visible={Boolean(lateEditStaff)}
+        title={`Late arrival${lateEditStaff ? ` · ${lateEditStaff.staff.name}` : ''}`}
+        subtitle="Enter minutes late. Leave blank to treat this as 30 minutes or less, with no deduction."
+        onRequestClose={() => setLateEditStaffId(null)}
+        footer={
+          <Pressable
+            accessibilityRole="button"
+            onPress={saveLateMinutes}
+            style={styles.verifyButton}>
+            <Text style={styles.verifyText}>Done</Text>
+          </Pressable>
+        }>
+        <Text style={styles.inputLabel}>Minutes late (optional)</Text>
+        <TextInput
+          accessibilityLabel="Minutes late"
+          value={lateMinutesInput}
+          onChangeText={(value) => setLateMinutesInput(value.replace(/[^\d]/g, ''))}
+          placeholder="e.g. 35"
+          keyboardType="number-pad"
+          returnKeyType="done"
+          onSubmitEditing={saveLateMinutes}
+          style={styles.input}
+        />
+      </FormModal>
 
       {FEATURES.ATTENDANCE_REQUIRE_ADMIN_SECRET === true ? (
         <FormModal
@@ -586,6 +858,39 @@ const styles = StyleSheet.create({
   historyChevron: {
     marginLeft: SPACING.sm,
   },
+  salaryDetails: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.border,
+  },
+  salarySummaryText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  salaryButton: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+  },
+  salaryButtonText: {
+    color: COLORS.accent,
+    fontSize: 11,
+    fontWeight: '700',
+  },
   avatar: {
     width: 44,
     height: 44,
@@ -621,7 +926,7 @@ const styles = StyleSheet.create({
   },
   statusRow: {
     flexDirection: 'row',
-    gap: SPACING.sm,
+    gap: SPACING.xs,
     marginTop: SPACING.md,
   },
   statusButton: {
@@ -633,8 +938,13 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
   },
   statusText: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
+  },
+  lateHint: {
+    marginTop: SPACING.xs,
+    color: COLORS.orders,
+    fontSize: 11,
   },
   centerState: {
     flex: 1,

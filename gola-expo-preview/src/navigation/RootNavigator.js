@@ -17,6 +17,7 @@ import ConnectionStatus from '../components/ConnectionStatus';
 import AppDrawerContent from './AppDrawerContent';
 import ScreenFrame from './ScreenFrame';
 import {FEATURES} from '../config/featureFlags';
+import {SalaryProvider} from '../features/salary/SalaryContext';
 
 const Drawer = createDrawerNavigator();
 const BRAND_LOGO = require('../../assets/golalog.jpeg');
@@ -64,23 +65,24 @@ const FramedAttendance = frameScreen(AttendanceScreen);
 // Admin sections are opened from the hamburger drawer in the top header.
 export default function RootNavigator() {
   return (
-    <NavigationContainer>
-      <Drawer.Navigator
-        initialRouteName="Dashboard"
-        drawerContent={(props) => <AppDrawerContent {...props} />}
-        screenOptions={{
-          headerStyle: {backgroundColor: '#2c3e50'},
-          headerTintColor: '#fff',
-          headerTitleStyle: {fontWeight: '700'},
-          headerTitle: (props) => <BrandedHeaderTitle {...props} />,
-          headerTitleAlign: 'left',
-          headerRight: () => <ConnectionStatus compact />,
-          drawerActiveTintColor: '#fff',
-          drawerActiveBackgroundColor: '#2c3e50',
-          drawerInactiveTintColor: '#33475b',
-          drawerItemStyle: {borderRadius: 8},
-          drawerLabelStyle: {fontSize: 15, fontWeight: '600'},
-        }}>
+    <SalaryProvider>
+      <NavigationContainer>
+        <Drawer.Navigator
+          initialRouteName="Dashboard"
+          drawerContent={(props) => <AppDrawerContent {...props} />}
+          screenOptions={{
+            headerStyle: {backgroundColor: '#2c3e50'},
+            headerTintColor: '#fff',
+            headerTitleStyle: {fontWeight: '700'},
+            headerTitle: (props) => <BrandedHeaderTitle {...props} />,
+            headerTitleAlign: 'left',
+            headerRight: () => <ConnectionStatus compact />,
+            drawerActiveTintColor: '#fff',
+            drawerActiveBackgroundColor: '#2c3e50',
+            drawerInactiveTintColor: '#33475b',
+            drawerItemStyle: {borderRadius: 8},
+            drawerLabelStyle: {fontSize: 15, fontWeight: '600'},
+          }}>
         <Drawer.Screen
           name="Dashboard"
           component={FramedDashboard}
@@ -173,8 +175,9 @@ export default function RootNavigator() {
             ),
           }}
         />
-      </Drawer.Navigator>
-    </NavigationContainer>
+        </Drawer.Navigator>
+      </NavigationContainer>
+    </SalaryProvider>
   );
 }
 

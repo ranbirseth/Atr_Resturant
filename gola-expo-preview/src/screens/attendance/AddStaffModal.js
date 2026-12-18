@@ -7,6 +7,7 @@ export default function AddStaffModal({visible, onClose, onCreate}) {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [workType, setWorkType] = useState('');
+  const [perDaySalary, setPerDaySalary] = useState('');
   const [saving, setSaving] = useState(false);
 
   function close() {
@@ -16,12 +17,18 @@ export default function AddStaffModal({visible, onClose, onCreate}) {
     setName('');
     setPhone('');
     setWorkType('');
+    setPerDaySalary('');
     onClose();
   }
 
   async function submit() {
     if (!name.trim() || !phone.trim()) {
       Alert.alert('Required fields', 'Enter both the staff name and phone number.');
+      return;
+    }
+    const salary = Number(perDaySalary);
+    if (!Number.isFinite(salary) || salary <= 0) {
+      Alert.alert('Salary required', 'Enter a per-day salary greater than ₹0.');
       return;
     }
 
@@ -31,10 +38,12 @@ export default function AddStaffModal({visible, onClose, onCreate}) {
         name: name.trim(),
         phone: phone.trim(),
         workType: workType.trim(),
+        perDaySalary: salary,
       });
       setName('');
       setPhone('');
       setWorkType('');
+      setPerDaySalary('');
       onClose();
     } catch (error) {
       const message =
@@ -99,6 +108,16 @@ export default function AddStaffModal({visible, onClose, onCreate}) {
           onChangeText={setWorkType}
           placeholder="e.g. Kitchen, Service"
           autoCapitalize="words"
+          editable={!saving}
+          style={styles.input}
+        />
+        <Text style={styles.label}>Per Day Salary (₹) *</Text>
+        <TextInput
+          accessibilityLabel="Per day salary in rupees"
+          value={perDaySalary}
+          onChangeText={(value) => setPerDaySalary(value.replace(/[^\d.]/g, ''))}
+          placeholder="e.g. 2000"
+          keyboardType="decimal-pad"
           editable={!saving}
           style={styles.input}
         />

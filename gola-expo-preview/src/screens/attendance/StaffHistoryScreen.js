@@ -137,7 +137,7 @@ function HistoryRecord({item}) {
   );
 }
 
-export default function StaffHistoryScreen({visible, staff, onClose}) {
+export default function StaffHistoryScreen({visible, staff, onClose, onViewSalary}) {
   const staffId = staff && (staff._id || staff.id)
     ? String(staff._id || staff.id)
     : '';
@@ -298,6 +298,14 @@ export default function StaffHistoryScreen({visible, staff, onClose}) {
               <Text style={styles.subtitle} numberOfLines={1}>{staffSubtitle}</Text>
             ) : null}
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`View salary details for ${staff.name}`}
+            onPress={() => onViewSalary(staff)}
+            style={styles.salaryButton}>
+            <Ionicons name="wallet-outline" size={16} color={COLORS.accent} />
+            <Text style={styles.salaryButtonText}>Salary</Text>
+          </Pressable>
         </View>
 
         {loading ? (
@@ -478,6 +486,22 @@ const styles = StyleSheet.create({
   headerText: {
     flex: 1,
     minWidth: 0,
+  },
+  salaryButton: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    marginLeft: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+  },
+  salaryButtonText: {
+    color: COLORS.accent,
+    fontSize: 12,
+    fontWeight: '700',
   },
   title: {
     color: COLORS.text,

@@ -33,8 +33,17 @@ import PopularItems from '../../components/dashboard/PopularItems';
 import LowStockAlerts from '../../components/dashboard/LowStockAlerts';
 import AddExpenseModal from '../../components/dashboard/AddExpenseModal';
 import ExpenseCalendarModal from '../../components/dashboard/ExpenseCalendarModal';
+import SalaryPaymentModal from '../../features/salary/SalaryPaymentModal';
 import StockExpenseCard from '../../components/dashboard/StockExpenseCard';
+import StaffSalaryCard from '../../components/dashboard/StaffSalaryCard';
 import {COLORS, RADIUS, SPACING} from '../../theme';
+import {useSalary} from '../../features/salary/SalaryContext';
+import {getSalaryTotalForDate} from '../../api/salaryApi';
+import {
+  formatINR,
+  formatSalaryDate,
+  sumSalaryPaymentsOnDate,
+} from '../../features/salary/salaryCalculator';
 
 const H_PADDING = SPACING.lg;
 const CARD_GAP = SPACING.md;
@@ -46,6 +55,16 @@ function SkeletonBlock({height, style}) {
 
 export default function DashboardScreen() {
   const {width} = useWindowDimensions();
+  const {
+    staff,
+    salaryPayments,
+    addSalaryPayment,
+    retry: retrySalaryData,
+  } = useSalary();
+  const activeSalaryStaff = useMemo(
+    () => staff.filter((person) => person.isActive !== false),
+    [staff],
+  );
   const [orders, setOrders] = useState(null);
   const [posBills, setPosBills] = useState([]);
   const [inventoryUsageCost, setInventoryUsageCost] = useState({
@@ -66,6 +85,13 @@ export default function DashboardScreen() {
   const [stockExpenseToast, setStockExpenseToast] = useState(null);
   const [isExpenseModalVisible, setIsExpenseModalVisible] = useState(false);
   const [isCalendarVisible, setIsCalendarVisible] = useState(false);
+  const [selectedSalaryDate, setSelectedSalaryDate] = useState(() =>
+    istDateKey(new Date()),
+  );
+  const [salaryTotalResult, setSalaryTotalResult] = useState(null);
+  const [isSalaryCalendarVisible, setIsSalaryCalendarVisible] = useState(false);
+  const [isSalaryPaymentVisible, setIsSalaryPaymentVisible] = useState(false);
+  const [salaryPaymentSession, setSalaryPaymentSession] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
@@ -171,7 +197,10 @@ export default function DashboardScreen() {
     }, [load]),
   );
 
-  const onRefresh = useCallback(() => load(true), [load]);
+  const onRefresh = useCallback(async () => {
+    const [dashboardLoaded] = await Promise.all([load(true), retrySalaryData()]);
+    return dashboardLoaded;
+  }, [load, retrySalaryData]);
 
   const refreshStockExpense = useCallback(async function refreshStockExpense(date) {
     const requestId = ++stockExpenseRequestRef.current;
@@ -223,6 +252,45 @@ export default function DashboardScreen() {
     [stockExpenseToast],
   );
 
+  useEffect(() => {
+    let active = true;
+    getSalaryTotalForDate(selectedSalaryDate)
+      .then((result) => {
+        const total = Number(result && result.total);
+        if (
+          !result ||
+          result.date !== selectedSalaryDate ||
+          !Number.isFinite(total)
+        ) {
+          throw new Error('The salary total response was not in the expected format.');
+        }
+        if (active) {
+          setSalaryTotalResult({
+            date: selectedSalaryDate,
+            payments: salaryPayments,
+            total,
+            error: '',
+          });
+        }
+      })
+      .catch((requestError) => {
+        console.error('Could not load salary total for selected date:', requestError);
+        if (active) {
+          setSalaryTotalResult({
+            date: selectedSalaryDate,
+            payments: salaryPayments,
+            total: null,
+            error: (requestError && requestError.data && requestError.data.message) ||
+              (requestError && requestError.message) ||
+              'Could not refresh this date total.',
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedSalaryDate, salaryPayments]);
+
   const hasData = Array.isArray(orders);
   const safeOrders = useMemo(
     () => (Array.isArray(orders) ? orders : []),
@@ -245,6 +313,20 @@ export default function DashboardScreen() {
     () => computeTodayPopularItems(safeOrders, viewedAt, 5),
     [safeOrders, viewedAt],
   );
+  const todaySalaryDate = istDateKey(new Date());
+  const isSelectedSalaryTotalCurrent =
+    salaryTotalResult &&
+    salaryTotalResult.date === selectedSalaryDate &&
+    salaryTotalResult.payments === salaryPayments;
+  const selectedSalaryDatePaid = useMemo(
+    () => isSelectedSalaryTotalCurrent && salaryTotalResult.total !== null
+      ? salaryTotalResult.total
+      : sumSalaryPaymentsOnDate(salaryPayments, selectedSalaryDate),
+    [salaryPayments, selectedSalaryDate, salaryTotalResult, isSelectedSalaryTotalCurrent],
+  );
+  const selectedSalaryTotalError = isSelectedSalaryTotalCurrent
+    ? salaryTotalResult.error
+    : '';
 
   const isTwoColumn = width >= TWO_COLUMN_MIN_WIDTH;
   const contentWidth = Math.max(0, width - H_PADDING * 2);
@@ -300,6 +382,10 @@ export default function DashboardScreen() {
       value: formatCurrency(dailyStockExpense),
       hint: stockExpenseError || `Tap to view calendar · ${selectedExpenseDate}`,
     },
+    {
+      key: 'staff-salary',
+      value: formatINR(selectedSalaryDatePaid),
+    },
   ];
 
   const initialLoading = loading && !hasData;
@@ -332,7 +418,7 @@ export default function DashboardScreen() {
       {initialLoading ? (
         <View>
           <View style={styles.statsGrid}>
-            {[0, 1, 2, 3, 4, 5].map(function (i) {
+            {[0, 1, 2, 3, 4, 5, 6].map(function (i) {
               return (
                 <SkeletonBlock
                   key={i}
@@ -375,6 +461,23 @@ export default function DashboardScreen() {
                     hint={card.hint}
                     onPress={() => setIsCalendarVisible(true)}
                     onAddPress={() => setIsExpenseModalVisible(true)}
+                  />
+                );
+              }
+              if (card.key === 'staff-salary') {
+                return (
+                  <StaffSalaryCard
+                    key={card.key}
+                    width={cardWidth}
+                    value={card.value}
+                    dateHint={selectedSalaryDate !== todaySalaryDate
+                      ? formatSalaryDate(selectedSalaryDate)
+                      : ''}
+                    onPress={() => setIsSalaryCalendarVisible(true)}
+                    onAddPress={() => {
+                      setSalaryPaymentSession((session) => session + 1);
+                      setIsSalaryPaymentVisible(true);
+                    }}
                   />
                 );
               }
@@ -430,6 +533,23 @@ export default function DashboardScreen() {
             selectedDate={selectedExpenseDate}
             onClose={() => setIsCalendarVisible(false)}
             onDateSelect={onExpenseDateSelect}
+          />
+          <ExpenseCalendarModal
+            visible={isSalaryCalendarVisible}
+            selectedDate={selectedSalaryDate}
+            title="Salary Payment Date"
+            selectedSummary={`Paid on ${formatSalaryDate(selectedSalaryDate)}: ${formatINR(selectedSalaryDatePaid)}${selectedSalaryTotalError ? ` · ${selectedSalaryTotalError}` : ''}`}
+            onClose={() => setIsSalaryCalendarVisible(false)}
+            onDateSelect={setSelectedSalaryDate}
+            autoCloseOnSelect
+          />
+          <SalaryPaymentModal
+            key={salaryPaymentSession}
+            visible={isSalaryPaymentVisible}
+            staffList={activeSalaryStaff}
+            initialStaff={null}
+            onClose={() => setIsSalaryPaymentVisible(false)}
+            onSave={addSalaryPayment}
           />
         </>
       )}

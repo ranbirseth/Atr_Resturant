@@ -5,9 +5,11 @@ const attendanceSchema = new mongoose.Schema({
     date: { type: String, required: true },
     status: {
         type: String,
-        enum: ['present', 'absent', 'half-day', 'leave'],
+        enum: ['present', 'absent', 'half-day', 'leave', 'late'],
         default: 'present',
     },
+    lateMinutes: { type: Number, default: 0, min: 0 },
+    lateTime: { type: String, default: '' },
     note: { type: String, default: '' },
 }, { timestamps: true });
 

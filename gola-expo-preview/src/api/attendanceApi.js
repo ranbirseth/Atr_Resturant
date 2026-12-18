@@ -31,11 +31,11 @@ async function adminHeaders() {
   return {'X-Admin-Code': adminCode};
 }
 
-async function adminGet(path) {
+export async function adminGet(path) {
   return api.get(path, await adminHeaders());
 }
 
-async function adminPost(path, payload) {
+export async function adminPost(path, payload) {
   return api.post(path, payload, await adminHeaders());
 }
 
@@ -74,6 +74,14 @@ export async function getAttendance(date) {
     throw new Error('getAttendance requires a date');
   }
   return adminGet(`/attendance?date=${encodeURIComponent(date)}`);
+}
+
+export async function getAttendanceSummary(from, to) {
+  const params = [];
+  if (from) params.push(`from=${encodeURIComponent(from)}`);
+  if (to) params.push(`to=${encodeURIComponent(to)}`);
+  const query = params.length ? `?${params.join('&')}` : '';
+  return adminGet(`/attendance/summary${query}`);
 }
 
 export async function getStaffHistory(staffId, params = {}) {

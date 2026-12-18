@@ -8,6 +8,9 @@ export default function ExpenseCalendarModal({
   selectedDate,
   onClose,
   onDateSelect,
+  autoCloseOnSelect = false,
+  title = 'Stock Expense Date',
+  selectedSummary,
 }) {
   const markedDates = {
     [selectedDate]: {
@@ -21,6 +24,9 @@ export default function ExpenseCalendarModal({
       return;
     }
     onDateSelect(day.dateString);
+    if (autoCloseOnSelect) {
+      onClose();
+    }
   }
 
   return (
@@ -32,7 +38,7 @@ export default function ExpenseCalendarModal({
       <View style={styles.backdrop}>
         <View style={styles.card}>
           <View style={styles.header}>
-            <Text style={styles.title}>Stock Expense Date</Text>
+            <Text style={styles.title}>{title}</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close calendar"
@@ -55,6 +61,9 @@ export default function ExpenseCalendarModal({
               textDayHeaderFontWeight: '600',
             }}
           />
+          {selectedSummary ? (
+            <Text style={styles.selectedSummary}>{selectedSummary}</Text>
+          ) : null}
           <Text style={styles.timezoneNote}>Dates follow the restaurant&apos;s IST calendar.</Text>
         </View>
       </View>
@@ -105,5 +114,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.xs,
     color: COLORS.muted,
     fontSize: 12,
+  },
+  selectedSummary: {
+    marginTop: SPACING.sm,
+    paddingHorizontal: SPACING.xs,
+    color: COLORS.text,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

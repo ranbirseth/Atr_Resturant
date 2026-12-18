@@ -6,7 +6,7 @@ const requireAdminCode = require('../middleware/requireAdminCode');
 const { isDateKey, toDateKey } = require('../utils/date');
 
 const router = express.Router();
-const VALID_STATUSES = new Set(['present', 'absent', 'half-day', 'leave']);
+const VALID_STATUSES = new Set(['present', 'absent', 'half-day', 'leave', 'late']);
 
 // TEMP-LOCAL-TEST: this attendance-only bypass must be false before deployment.
 const skipAttendanceAuth = process.env.ATTENDANCE_AUTH_DISABLED === 'true';
@@ -44,6 +44,16 @@ function validateStaffFields(body, partial = false) {
         }
         value.workType = body.workType.trim();
     }
+    if (Object.prototype.hasOwnProperty.call(body, 'perDaySalary')) {
+        if (
+            typeof body.perDaySalary !== 'number' ||
+            !Number.isFinite(body.perDaySalary) ||
+            body.perDaySalary < 0
+        ) {
+            return { error: 'Per-day salary must be a number greater than or equal to zero' };
+        }
+        value.perDaySalary = body.perDaySalary;
+    }
     return { value };
 }
 
@@ -52,10 +62,19 @@ function validateAttendanceEntry(entry) {
         return 'A valid staffId is required for every attendance entry';
     }
     if (!VALID_STATUSES.has(entry.status)) {
-        return 'Status must be present, absent, half-day, or leave';
+        return 'Status must be present, absent, half-day, leave, or late';
     }
     if (entry.note !== undefined && typeof entry.note !== 'string') {
         return 'Note must be a string';
+    }
+    if (
+        entry.lateMinutes !== undefined &&
+        (!Number.isSafeInteger(entry.lateMinutes) || entry.lateMinutes < 0)
+    ) {
+        return 'Late minutes must be a non-negative integer';
+    }
+    if (entry.lateTime !== undefined && typeof entry.lateTime !== 'string') {
+        return 'Late time must be a string';
     }
     return null;
 }
@@ -123,7 +142,9 @@ router.get('/staff/:staffId/history', async (req, res) => {
     }
 
     try {
-        const staff = await Staff.findById(staffId).select('_id name phone workType');
+        const staff = await Staff.findById(staffId).select(
+            '_id name phone workType perDaySalary',
+        );
         if (!staff) {
             return res.status(404).json({ message: 'Staff member not found' });
         }
@@ -137,7 +158,7 @@ router.get('/staff/:staffId/history', async (req, res) => {
 
         const [records, summaryRows] = await Promise.all([
             Attendance.find(filter)
-                .select('_id date status note')
+                .select('_id date status note lateMinutes lateTime')
                 .sort({ date: -1 })
                 .skip(offset)
                 .limit(limit)
@@ -152,6 +173,7 @@ router.get('/staff/:staffId/history', async (req, res) => {
                         absent: { $sum: { $cond: [{ $eq: ['$status', 'absent'] }, 1, 0] } },
                         halfDay: { $sum: { $cond: [{ $eq: ['$status', 'half-day'] }, 1, 0] } },
                         leave: { $sum: { $cond: [{ $eq: ['$status', 'leave'] }, 1, 0] } },
+                        late: { $sum: { $cond: [{ $eq: ['$status', 'late'] }, 1, 0] } },
                         firstDate: { $min: '$date' },
                         lastDate: { $max: '$date' },
                     },
@@ -164,6 +186,7 @@ router.get('/staff/:staffId/history', async (req, res) => {
             absent: 0,
             halfDay: 0,
             leave: 0,
+            late: 0,
             firstDate: null,
             lastDate: null,
         };
@@ -247,9 +270,21 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-    const { staffId, status, note = '' } = req.body || {};
+    const {
+        staffId,
+        status,
+        note = '',
+        lateMinutes = 0,
+        lateTime = '',
+    } = req.body || {};
     const date = dateParam(req.body && req.body.date, true);
-    const validationError = validateAttendanceEntry({ staffId, status, note });
+    const validationError = validateAttendanceEntry({
+        staffId,
+        status,
+        note,
+        lateMinutes,
+        lateTime,
+    });
     if (!date) {
         return res.status(400).json({ message: 'Date must use YYYY-MM-DD format' });
     }
@@ -263,7 +298,14 @@ router.post('/', async (req, res) => {
         }
         const attendance = await Attendance.findOneAndUpdate(
             { staff: staffId, date },
-            { $set: { status, note } },
+            {
+                $set: {
+                    status,
+                    note,
+                    lateMinutes: status === 'late' ? lateMinutes : 0,
+                    lateTime: status === 'late' ? lateTime : '',
+                },
+            },
             { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
         );
         return res.json(attendance);
@@ -312,6 +354,8 @@ router.post('/bulk', async (req, res) => {
                     $set: {
                         status: entry.status,
                         note: entry.note || '',
+                        lateMinutes: entry.status === 'late' ? entry.lateMinutes || 0 : 0,
+                        lateTime: entry.status === 'late' ? entry.lateTime || '' : '',
                     },
                 },
                 upsert: true,
@@ -344,7 +388,7 @@ router.get('/summary', async (req, res) => {
     }
     try {
         const records = await Attendance.find(filter)
-            .populate('staff')
+            .populate('staff', 'name phone workType perDaySalary')
             .sort({ date: -1, createdAt: -1 });
         return res.json(records);
     } catch (err) {

@@ -11,6 +11,25 @@ function preview(value, maxLength = 400) {
   return text.length > maxLength ? `${text.slice(0, maxLength)}... [truncated]` : text;
 }
 
+function safeHeaders(headers) {
+  return Object.keys(headers).reduce((safe, key) => {
+    safe[key] = key.toLowerCase() === 'x-admin-code' ? '[REDACTED]' : headers[key];
+    return safe;
+  }, {});
+}
+
+function safeBody(path, body) {
+  if (path === '/admin/verify-code' && body) {
+    try {
+      const parsed = typeof body === 'string' ? JSON.parse(body) : body;
+      return {...parsed, code: '[REDACTED]'};
+    } catch {
+      return '[REDACTED]';
+    }
+  }
+  return body;
+}
+
 async function request(path, options = {}) {
   const url = `${getBaseUrl()}${path}`;
   const method = options.method || 'GET';
@@ -24,8 +43,8 @@ async function request(path, options = {}) {
   console.log('[API] --> REQUEST', {
     method,
     url,
-    headers,
-    body: options.body,
+    headers: safeHeaders(headers),
+    body: safeBody(path, options.body),
   });
 
   try {
@@ -40,7 +59,7 @@ async function request(path, options = {}) {
     if (text) {
       try {
         data = JSON.parse(text);
-      } catch (e) {
+      } catch {
         data = text;
       }
     }
@@ -79,14 +98,14 @@ async function request(path, options = {}) {
 }
 
 export const api = {
-  get: path => request(path),
-  post: (path, body) =>
-    request(path, {method: 'POST', body: body ? JSON.stringify(body) : undefined}),
-  put: (path, body) =>
-    request(path, {method: 'PUT', body: body ? JSON.stringify(body) : undefined}),
+  get: (path, headers) => request(path, {headers}),
+  post: (path, body, headers) =>
+    request(path, {method: 'POST', body: body ? JSON.stringify(body) : undefined, headers}),
+  put: (path, body, headers) =>
+    request(path, {method: 'PUT', body: body ? JSON.stringify(body) : undefined, headers}),
   patch: (path, body) =>
     request(path, {method: 'PATCH', body: body ? JSON.stringify(body) : undefined}),
-  delete: path => request(path, {method: 'DELETE'}),
+  delete: (path, headers) => request(path, {method: 'DELETE', headers}),
 };
 
 // Development connectivity check against an existing, safe, read-only endpoint

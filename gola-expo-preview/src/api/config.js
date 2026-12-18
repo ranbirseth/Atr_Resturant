@@ -1,10 +1,10 @@
 const PRESETS = {
   production: 'https://atr-resturant.onrender.com/api',
   // Update this address if the development machine moves to another network.
-  local: 'http://192.168.31.222:5000/api',
+  local: 'http://10.28.38.250:5000/api', // TEMP-LOCAL-TEST: local device backend; revert before APK build.
 };
 
-let currentBaseUrl = PRESETS.production;
+let currentBaseUrl = PRESETS.local; // TEMP-LOCAL-TEST: was PRESETS.production ('https://atr-resturant.onrender.com/api'); revert before APK build.
 
 export function setApiPreset(presetName) {
   const url = PRESETS[presetName];

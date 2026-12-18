@@ -1,6 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import RNBluetoothClassicPrinter, { EscPos, type BluetoothDevice } from 'rn-bluetooth-classic-printer';
 import { PermissionsAndroid, Platform } from 'react-native';
+import { FEATURES } from '../config/featureFlags';
+
+type BluetoothDevice = {
+  id: string;
+  name: string;
+  rssi?: number;
+};
 
 const PRINTER_ADDRESS_KEY = '@printer_mac_address';
 const RECEIPT_WIDTH = 32;
@@ -30,6 +36,11 @@ class ThermalPrinterService {
     base64String: string,
     chunkSize: number = 400,
   ): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return false;
+    }
+    const RNBluetoothClassicPrinter = require('rn-bluetooth-classic-printer').default;
+
     const rawBytes = atob(base64String);
     for (let i = 0; i < rawBytes.length; i += chunkSize) {
       const chunkBase64 = btoa(rawBytes.slice(i, i + chunkSize));
@@ -44,6 +55,11 @@ class ThermalPrinterService {
   }
 
   async requestPermissions(): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return false;
+    }
+    require('rn-bluetooth-classic-printer');
+
     if (Platform.OS !== 'android') {
       return false;
     }
@@ -70,6 +86,11 @@ class ThermalPrinterService {
   }
 
   async ensureBluetoothEnabled(): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return false;
+    }
+    const RNBluetoothClassicPrinter = require('rn-bluetooth-classic-printer').default;
+
     if (Platform.OS !== 'android') {
       return false;
     }
@@ -86,6 +107,13 @@ class ThermalPrinterService {
   }
 
   async getPairedPrinters(): Promise<BluetoothDevice[]> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return [];
+    }
+    const RNBluetoothClassicPrinter: {
+      getPairedDevices(): Promise<BluetoothDevice[]>;
+    } = require('rn-bluetooth-classic-printer').default;
+
     try {
       const devices = await RNBluetoothClassicPrinter.getPairedDevices();
       return devices.filter((device) => {
@@ -99,6 +127,11 @@ class ThermalPrinterService {
   }
 
   async connect(address: string): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return false;
+    }
+    const RNBluetoothClassicPrinter = require('rn-bluetooth-classic-printer').default;
+
     if (!address.trim() || !(await this.requestPermissions())) {
       return false;
     }
@@ -121,10 +154,20 @@ class ThermalPrinterService {
   }
 
   async getSavedPrinterAddress(): Promise<string | null> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return null;
+    }
+    require('rn-bluetooth-classic-printer');
+
     return AsyncStorage.getItem(PRINTER_ADDRESS_KEY);
   }
 
   async autoConnect(): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      return false;
+    }
+    const RNBluetoothClassicPrinter = require('rn-bluetooth-classic-printer').default;
+
     try {
       const connectedDevice = RNBluetoothClassicPrinter.getConnectedDevice();
       if (connectedDevice?.id) {
@@ -141,6 +184,13 @@ class ThermalPrinterService {
   }
 
   async printReceipt(billData: unknown): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      console.log('[PRINTER DISABLED] printReceipt skipped', billData);
+      return false;
+    }
+    const { default: RNBluetoothClassicPrinter, EscPos } =
+      require('rn-bluetooth-classic-printer');
+
     if (!(await this.autoConnect())) {
       return false;
     }
@@ -245,6 +295,13 @@ class ThermalPrinterService {
   }
 
   async printTestReceipt(): Promise<boolean> {
+    if (!FEATURES.PRINTER_ENABLED) {
+      console.log('[PRINTER DISABLED] printTestReceipt skipped');
+      return false;
+    }
+    const { default: RNBluetoothClassicPrinter, EscPos } =
+      require('rn-bluetooth-classic-printer');
+
     if (!(await this.autoConnect())) {
       return false;
     }

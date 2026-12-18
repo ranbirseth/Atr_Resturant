@@ -103,6 +103,7 @@ app.use('/api/categories', require('./routes/categoryRoutes'));
 app.use('/api/inventory', require('./routes/inventoryRoutes'));
 app.use('/api/stock-expenses', require('./routes/stockExpenseRoutes'));
 app.use('/api/admin', adminAuthRoutes);
+app.use('/api/attendance', require('./routes/attendance'));
 
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 

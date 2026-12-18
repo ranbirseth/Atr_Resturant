@@ -12,9 +12,11 @@ import UserCouponsScreen from '../screens/UserCoupons/UserCouponsScreen';
 import ReviewsAnalyticsScreen from '../screens/ReviewsAnalytics/ReviewsAnalyticsScreen';
 import BillingScreen from '../screens/Billing/BillingScreen';
 import SettingsScreen from '../screens/Settings/SettingsScreen';
+import AttendanceScreen from '../screens/attendance/AttendanceScreen';
 import ConnectionStatus from '../components/ConnectionStatus';
 import AppDrawerContent from './AppDrawerContent';
 import ScreenFrame from './ScreenFrame';
+import {FEATURES} from '../config/featureFlags';
 
 const Drawer = createDrawerNavigator();
 const BRAND_LOGO = require('../../assets/golalog.jpeg');
@@ -57,6 +59,7 @@ const FramedUserCoupons = frameScreen(UserCouponsScreen);
 const FramedReviewsAnalytics = frameScreen(ReviewsAnalyticsScreen);
 const FramedBilling = frameScreen(BillingScreen);
 const FramedSettings = frameScreen(SettingsScreen);
+const FramedAttendance = frameScreen(AttendanceScreen);
 
 // Admin sections are opened from the hamburger drawer in the top header.
 export default function RootNavigator() {
@@ -98,6 +101,18 @@ export default function RootNavigator() {
             ),
           }}
         />
+        {FEATURES.ATTENDANCE_ENABLED ? (
+          <Drawer.Screen
+            name="Attendance"
+            component={FramedAttendance}
+            options={{
+              title: 'Attendance',
+              drawerIcon: ({color, size}) => (
+                <Ionicons name="people-outline" color={color} size={size} />
+              ),
+            }}
+          />
+        ) : null}
         <Drawer.Screen
           name="MenuCategories"
           component={FramedMenuCategories}
